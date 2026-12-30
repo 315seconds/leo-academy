@@ -55,21 +55,12 @@ const settings=$('#prefs')
 document.addEventListener('click',e=>{if(!settings.contains(e.target)||e.target.closest('#menu button'))settings.open=false})
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&settings.open){settings.open=false;settings.querySelector('summary').focus()}})
 $('#home').onclick=()=>go('/course')
-$('#theme').onchange=e=>{
- const select=frame.contentDocument.querySelector('header select')
- if(!select)return
- select.value=e.target.value
- select.dispatchEvent(new Event('change',{bubbles:true}))
- document.body.classList.toggle('green',select.value==='book')
- settings.open=false
-}
 let watch,navId=0
 function attachHeader(k){
  const doc=frame.contentDocument,book=k==='book'
  watch?.disconnect()
  doc.addEventListener('pointerdown',()=>settings.open=false)
  let status=doc.querySelector(book?'#db':'#root>[role=status]')
- const select=book&&doc.querySelector('header select')
  function update(){
   if(!status&&!book)status=doc.querySelector('#root>[role=status]')
   const raw=status?.firstChild?.textContent||''
@@ -80,11 +71,9 @@ function attachHeader(k){
   sync.dataset.state=failed?'error':ready&&!pending?'ok':'busy'
   sync.title=raw
   if(failed)$('#msg').textContent=raw
-  if(select){$('#theme').value=select.value;document.body.classList.toggle('green',select.value==='book')}
  }
  watch=new MutationObserver(update)
  if(status||!book)watch.observe(status||doc.body,{childList:true,characterData:true,subtree:true})
- if(select)watch.observe(doc.body,{attributes:true,attributeFilter:['class']})
  update()
 }
 function display(k,html,init){
@@ -94,8 +83,6 @@ function display(k,html,init){
   if(k===id)tab.setAttribute('aria-current','page')
   else tab.removeAttribute('aria-current')
  }
- $('#themes').hidden=!book
- document.body.classList.remove('green')
  const css=book?
  'body>header .logo,body>header select,body>div:has(>#db){display:none!important}body>header{justify-content:center;padding:6px 0;border-bottom:1px solid;gap:0}body>header nav{gap:clamp(18px,4vw,48px);width:auto}body>header nav button{padding:9px 3px;border-bottom:3px solid transparent}body>header nav .on{border-color:var(--a)}aside{top:84px}@media(max-width:700px){body>header nav{width:100%;gap:0;justify-content:space-between}body>header nav button{font-size:14px;padding:5px 0}}':
  '#root>[role=status],aside[aria-label="주요 탐색"]>div:first-child,aside[aria-label="주요 탐색"]>div:last-child,header.sticky:has(a[href="/course"]){display:none}'
