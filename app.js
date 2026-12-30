@@ -8,7 +8,11 @@ async function req(path,method='GET',data,priv=true,more={}){
  await refreshing
  }
  const r=await fetch(base+path,{method,cache:'no-store',headers:{apikey:pub,'Content-Type':'application/json',...(priv?{Authorization:'Bearer '+session.access_token}:{}),...more},body:data?JSON.stringify(data):undefined})
- if(!r.ok)throw Error(String(r.status))
+ if(!r.ok){
+  const error=Error(String(r.status))
+  if(path==='/auth/v1/user')error.code=(await r.json().catch(()=>null))?.code
+  throw error
+ }
  return r.text().then(x=>x?JSON.parse(x):null)
 }
 function save(x){session=x;sessionStorage.setItem(secret,JSON.stringify(x))}
@@ -71,7 +75,23 @@ $('#course').onclick=()=>go('/course');$('#book').onclick=()=>go('/book')
 function panel(html){$('#body').innerHTML=html;feedback('');if(!$('#panel').open)$('#panel').showModal()}
 $('#change').onclick=()=>{
  panel('<h2>비밀번호 설정</h2><form><label>새 비밀번호 · 10자 이상<input type=password minlength=10 required autocomplete=new-password></label><button class=primary>저장</button></form>')
- $('#body form').onsubmit=async e=>{e.preventDefault();try{await req('/auth/v1/user','PUT',{password:$('#body input').value});$('#body input').value='';feedback('저장했어. 다음부터 이메일과 비밀번호로 로그인해 줘.')}catch{feedback('저장 실패. 다시 로그인한 뒤 시도해 줘.')}}
+ $('#body form').onsubmit=async e=>{
+  e.preventDefault()
+  const form=e.currentTarget,button=form.querySelector('button'),input=form.querySelector('input')
+  if(button.disabled)return
+  button.disabled=true
+  feedback('저장 중…')
+  try{
+   await req('/auth/v1/user','PUT',{password:input.value})
+   input.value=''
+   if(form.isConnected)$('#panel').close()
+   $('#msg').textContent='비밀번호를 저장했어요. 다음부터 이메일과 비밀번호로 로그인할 수 있어요.'
+  }catch(err){
+   if(!form.isConnected)return
+   const reason={same_password:'이미 사용 중인 비밀번호예요. 그대로 사용하려면 닫기를 눌러 주세요.',weak_password:'더 긴 비밀번호로 바꿔 주세요.',reauthentication_needed:'최근 로그인 확인이 필요해요. 다시 로그인한 뒤 변경해 주세요.'}
+   feedback(reason[err.code]||({'401':'로그인이 만료됐어요. 다시 로그인해 주세요.','429':'요청이 많아요. 잠시 후 다시 시도해 주세요.'})[err.message]||'저장 여부를 확인하지 못했어요. 연결을 확인해 주세요.')
+  }finally{button.disabled=false}
+ }
 }
 async function manage(){
  panel('<h2>수강 관리</h2><form><input aria-label="수강생 이메일" type=email placeholder="수강생 이메일" required><button class=primary>수강 승인</button></form><div id=list></div><div id=link></div>')
@@ -95,7 +115,7 @@ async function boot(){
  try{
  const invite=hash.get('invite')
  if(invite){await start(await req('/auth/v1/verify','POST',{type:'email',token_hash:invite},false));$('#change').click()}
- else if(hash.has('access_token')){await start({access_token:hash.get('access_token'),refresh_token:hash.get('refresh_token'),expires_at:Date.now()/1000+Number(hash.get('expires_in')||3600)});$('#change').click()}
+ else if(hash.has('access_token')){await start({access_token:hash.get('access_token'),refresh_token:hash.get('refresh_token'),expires_at:Date.now()/1000+Number(hash.get('expires_in')||3600)});if(['signup','recovery','invite'].includes(hash.get('type')))$('#change').click();else $('#msg').textContent='로그인했어요. 처음이라면 상단의 비밀번호 설정을 눌러 주세요.'}
  else if(sessionStorage.getItem(secret))await start(JSON.parse(sessionStorage.getItem(secret)))
  else if(hash.has('error'))throw Error()
  }catch{sessionStorage.removeItem(secret);$('#error').textContent='링크가 만료됐거나 접근 권한이 없어. 다시 로그인해 줘.'}
