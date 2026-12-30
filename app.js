@@ -1,0 +1,103 @@
+const base='https://tmdiqqvxfqntyvkgmsyr.supabase.co',pub='sb_publishable_qvB6FeRnOUjRzh9BLTtlHg_a1GAFZhD';
+const $=s=>document.querySelector(s),frame=$('iframe'),secret='leo.pages.session.v1'
+let session,role,refreshing,cache={},pending=0
+const signout=()=>{sessionStorage.removeItem(secret);sessionStorage.removeItem('leo_academy_state_v1');sessionStorage.removeItem('leo.development.v1');sessionStorage.removeItem('leo.marketing.v1');location.reload()}
+async function req(path,method='GET',data,priv=true,more={}){
+ if(priv&&session.expires_at<Date.now()/1000+60){
+ refreshing??=req('/auth/v1/token?grant_type=refresh_token','POST',{refresh_token:session.refresh_token},false).then(save).finally(()=>refreshing=null)
+ await refreshing
+ }
+ const r=await fetch(base+path,{method,cache:'no-store',headers:{apikey:pub,'Content-Type':'application/json',...(priv?{Authorization:'Bearer '+session.access_token}:{}),...more},body:data?JSON.stringify(data):undefined})
+ if(!r.ok)throw Error(String(r.status))
+ return r.text().then(x=>x?JSON.parse(x):null)
+}
+function save(x){session=x;sessionStorage.setItem(secret,JSON.stringify(x))}
+function feedback(t){$('#notice').textContent=t}
+async function start(x){
+ save(x)
+ role=await req('/rest/v1/rpc/leo_role','POST',{})
+ if(!['owner','student'].includes(role))throw Error('denied')
+ $('main').hidden=true;$('nav').hidden=false;$('#members').hidden=$('#book').hidden=role!=='owner'
+ await go(role==='owner'?'/book':'/course')
+}
+async function login(magic){
+ if(!$('#email').reportValidity())return
+ const email=$('#email').value.trim().toLowerCase()
+ $('#error').textContent='확인 중…'
+ try{
+ if(magic){await req('/auth/v1/otp','POST',{email,create_user:true},false);$('#error').textContent='이메일의 로그인 링크를 열어 주세요.'}
+ else await start(await req('/auth/v1/token?grant_type=password','POST',{email,password:$('#password').value},false))
+ }catch{$('#error').textContent=magic?'발송 실패. 승인 여부와 발송 제한을 확인하거나 관리자에게 초대 링크를 요청해 주세요.':'로그인 실패. 승인된 계정과 비밀번호를 확인해 주세요.'}
+}
+$('#login').onsubmit=e=>{e.preventDefault();login(false)}
+$('#magic').onclick=()=>login(true)
+$('#exit').onclick=async()=>{if(pending)return alert('저장이 끝나면 다시 시도해 주세요.');try{await req('/auth/v1/logout?scope=local','POST')}finally{signout()}}
+window.records=async(url,opt={})=>{
+ const scope=new URL(url,location.href).searchParams.get('key')
+ if(!['academy','leo.development.v1','leo.marketing.v1'].includes(scope)||role!=='owner'&&scope!=='academy')throw Error()
+ const path='/rest/v1/'+(role==='owner'?'academy_records':'leo_student_records')
+ if(opt.method!=='PUT'){
+ const [row]=await req(path+'?select=payload,rev&scope=eq.'+scope)
+ return Response.json({rev:row?.rev??0,value:row?.payload??null})
+ }
+ const {rev,value}=JSON.parse(opt.body);pending++
+ try{
+ const data={payload:value,rev:rev+1,modified:new Date().toISOString()}
+ const rows=await req(path+(rev?'?scope=eq.'+scope+'&rev=eq.'+rev:''),rev?'PATCH':'POST',rev?data:{...data,scope},true,{Prefer:'return=representation'})
+ return rows.length?Response.json({rev:rev+1}):new Response(null,{status:409})
+ }finally{pending--}
+}
+async function go(route){
+ if(pending)return alert('저장이 끝나면 다시 시도해 주세요.')
+ let u=new URL(route,location.href),k=u.pathname==='/book'?'book':'course'
+ if(k==='book'&&role!=='owner')return
+ $('#msg').textContent='교재를 불러오는 중…'
+ try{
+ if(!cache[k]){
+ let [item]=await req('/rest/v1/leo_materials?select=content&name=eq.'+k)
+ let html=item.content
+ if(k==='book'){
+ const rows=await req('/rest/v1/academy_lessons?select=collection,body&order=position.asc')
+ if(rows.length<37)throw Error()
+ html=html.replace(/@@(\w+)@@/g,(_,n)=>JSON.stringify(rows.filter(r=>r.collection===n).map(r=>r.body)).replaceAll('<','\\u003c'))
+ }
+ cache[k]=html
+ }
+ const init='<script>window.academyPath='+JSON.stringify(u.pathname)+';window.academySearch='+JSON.stringify(u.search)+';const nativeFetch=window.fetch;window.fetch=(u,o)=>String(u).startsWith("/api/records")?parent.records(u,o):nativeFetch(u,o);document.addEventListener("click",e=>{const a=e.target.closest("a");if(a?.getAttribute("href")?.startsWith("/")){e.preventDefault();parent.go(a.getAttribute("href"))}});<\/script>'
+ frame.srcdoc=cache[k].replace('<script>',()=>init+'<script>');frame.hidden=false;$('#msg').textContent=''
+ }catch{$('#msg').textContent='교재를 열 수 없어요. 권한과 연결을 확인하고 다시 로그인해 주세요.'}
+}
+$('#course').onclick=()=>go('/course');$('#book').onclick=()=>go('/book')
+function panel(html){$('#body').innerHTML=html;feedback('');if(!$('#panel').open)$('#panel').showModal()}
+$('#change').onclick=()=>{
+ panel('<h2>비밀번호 설정</h2><form><label>새 비밀번호 · 10자 이상<input type=password minlength=10 required autocomplete=new-password></label><button class=primary>저장</button></form>')
+ $('#body form').onsubmit=async e=>{e.preventDefault();try{await req('/auth/v1/user','PUT',{password:$('#body input').value});$('#body input').value='';feedback('저장했어. 다음부터 이메일과 비밀번호로 로그인해 줘.')}catch{feedback('저장 실패. 다시 로그인한 뒤 시도해 줘.')}}
+}
+async function manage(){
+ panel('<h2>수강 관리</h2><form><input aria-label="수강생 이메일" type=email placeholder="수강생 이메일" required><button class=primary>수강 승인</button></form><div id=list></div><div id=link></div>')
+ $('#body form').onsubmit=async e=>{e.preventDefault();try{await req('/rest/v1/leo_members','POST',{email:$('#body input').value.trim().toLowerCase()});await manage()}catch{feedback('이미 등록됐거나 승인할 수 없는 주소야.')}}
+ const rows=await req('/rest/v1/leo_members?role=eq.student&order=created_at.desc')
+ for(const {email,active} of rows){
+ const row=document.createElement('div');row.className='row';row.textContent=email
+ function button(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await fn()}catch{feedback('처리 실패. 연결과 권한을 확인해 줘.')}finally{b.disabled=false}};row.append(b)}
+ if(active)button('초대 링크',async()=>{
+ if(!confirm('이 링크로 해당 계정에 로그인할 수 있어. 본인에게만 전달해 줘. 발급할까?'))return
+ const {token_hash}=await req('/functions/v1/academy-invite','POST',{email})
+ const input=document.createElement('input');input.readOnly=true;input.value=location.origin+location.pathname+'#invite='+encodeURIComponent(token_hash);$('#link').replaceChildren(input);input.select();feedback(email+' 전용 일회용 링크야. 복사해서 본인에게만 전달해 줘.')
+ })
+ button(active?'차단':'승인',async()=>{await req('/rest/v1/leo_members?email=eq.'+encodeURIComponent(email),'PATCH',{active:!active});await manage()})
+ $('#list').append(row)
+ }
+}
+$('#members').onclick=()=>manage().catch(()=>feedback('목록을 읽을 수 없어.'))
+async function boot(){
+ const hash=new URLSearchParams(location.hash.slice(1));history.replaceState({},'',location.pathname)
+ try{
+ const invite=hash.get('invite')
+ if(invite){await start(await req('/auth/v1/verify','POST',{type:'email',token_hash:invite},false));$('#change').click()}
+ else if(hash.has('access_token')){await start({access_token:hash.get('access_token'),refresh_token:hash.get('refresh_token'),expires_at:Date.now()/1000+Number(hash.get('expires_in')||3600)});$('#change').click()}
+ else if(sessionStorage.getItem(secret))await start(JSON.parse(sessionStorage.getItem(secret)))
+ else if(hash.has('error'))throw Error()
+ }catch{sessionStorage.removeItem(secret);$('#error').textContent='링크가 만료됐거나 접근 권한이 없어. 다시 로그인해 줘.'}
+}
+boot()
